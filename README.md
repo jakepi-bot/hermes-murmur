@@ -66,6 +66,36 @@ Or set keys one by one under `plugins.hermes-murmur.`:
 | `port` | `8766` | Upload port |
 | `host` | `0.0.0.0` | Bind address |
 | `stt_language` | empty | Optional language hint for speech-to-text |
+| `extensions` | `[]` | Module names or `.py` paths to load as extensions (plus `<data dir>/extensions/*.py` automatically) |
+
+## Extensions
+
+The core journal is deliberately plain: narrative plus three detail sections,
+and prose rollups. If you want more - extra context from your own services,
+different note fields, speaker labels, or your own prompts - add an extension
+instead of forking the plugin.
+
+Drop a Python file in `<plugin-data>/hermes-murmur/extensions/*.py` (loaded
+automatically, sorted by filename), or list module names/file paths under
+`plugins.hermes-murmur.extensions`. Each module may define:
+
+- `murmur_daily(payload) -> dict` - called before a daily note is generated.
+- `murmur_rollup(payload) -> dict` - called before a weekly/monthly/yearly note.
+- `murmur_render(payload) -> str` - return the whole note text to override the
+  built-in frontmatter/heading rendering.
+
+The input hooks can return any of: `input` (replace the prompt input),
+`rules` (replace the per-kind rules after the built-in JSON instructions),
+`frontmatter` (extra YAML fields), `append_body` (sections appended to the
+generated body), and `digest` (extra text folded into `sources_hash`). The
+payload contains `kind`, `key`, `settings`, `vault_dir`, `data_dir`,
+`default_input`, `default_rules`, and (daily) `entries`/`state`, or (rollup)
+`files`/`dates`/`state`. Hooks are fail-soft: an exception is logged and
+ignored. Extensions are local trusted code and run with the plugin's rights.
+
+`extensions.py` has a worked example of the hook signatures; notes written by
+an extension can use any frontmatter/body format because `murmur_render` owns
+the final file text.
 
 ## Commands
 

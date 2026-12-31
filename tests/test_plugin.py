@@ -289,6 +289,50 @@ class MurmurCase(unittest.TestCase):
         self.assertTrue(yearly.exists())
         self.assertIn("type: yearly", yearly.read_text())
 
+    def test_extensions_can_enrich_input_and_render_notes(self):
+        ext_dir = Path(os.environ["MURMUR_DATA_DIR"]) / "extensions"
+        ext_dir.mkdir(parents=True, exist_ok=True)
+        (ext_dir / "custom.py").write_text(
+            "def murmur_daily(payload):\n"
+            "    return {\n"
+            "        'input': 'CUSTOM INPUT\\n' + payload['default_input'],\n"
+            "        'rules': payload['default_rules'] + '\\nCUSTOM RULE',\n"
+            "        'frontmatter': {'explicit_notes': 0, 'location': 'Example; 3 km'},\n"
+            "        'append_body': '## Extra section\\n\\nMore detail.',\n"
+            "        'digest': 'custom-v1',\n"
+            "    }\n"
+            "def murmur_rollup(payload):\n"
+            "    return {'rules': payload['default_rules'] + '\\nROLLUP RULE'}\n"
+            "def murmur_render(payload):\n"
+            "    if payload['kind'] != 'daily':\n"
+            "        return None\n"
+            "    f = payload['fields']\n"
+            "    return (\"---\\ndate: \\\"%s\\\"\\ntype: \\\"daily\\\"\\n\"\n"
+            "            \"explicit_notes: %s\\nlocation: \\\"%s\\\"\\n---\\n\\n\"\n"
+            "            \"# %s - %s\\n\\n%s\\n\" % (\n"
+            "                f['date'], f.get('explicit_notes', 0), f.get('location', ''),\n"
+            "                payload['key'], f['one_line'], payload['body']))\n"
+            "def murmur_broken(payload):\n"
+            "    pass\n"
+        )
+        ctx, s = self.settings()
+        self.seed_clip("2026-01-07", "090000", "first clip about a custom journal")
+        self.assertEqual(s.extensions, [])
+        result = journal.generate_daily(ctx, s, store.load_state(), "2026-01-07")
+        self.assertEqual(result, "written")
+        notes = list((s.vault_dir / "Daily Notes" / "2026" / "01").glob("2026-01-07 *.md"))
+        self.assertEqual(len(notes), 1)
+        text = notes[0].read_text()
+        self.assertIn('date: "2026-01-07"', text)
+        self.assertIn("explicit_notes: 0", text)
+        self.assertIn('location: "Example; 3 km"', text)
+        self.assertIn("## Extra section", text)
+        # extension rules and input reached the model
+        sys_prompt = ctx.llm.calls[-1][0][0]["content"]
+        user_msg = ctx.llm.calls[-1][0][1]["content"]
+        self.assertIn("CUSTOM RULE", sys_prompt)
+        self.assertIn("CUSTOM INPUT", user_msg)
+
     def test_invalid_daily_is_retried_then_reported(self):
         bad = json.dumps({"one_line": "Nope", "body": INVALID_DAILY_BODY})
         llm = FakeLlm([bad, bad])

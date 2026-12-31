@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from . import generate, store, transcribe
+from . import extensions, generate, store, transcribe
 
 log = logging.getLogger("hermes-murmur")
 
@@ -178,18 +178,28 @@ def yearly_path(vault: Path, year: str) -> Path:
 # -- writers ------------------------------------------------------------------
 
 def write_daily(settings, state: dict, date: str, one_line: str, body: str,
-                clips: int, digest: str) -> Path:
+                clips: int, digest: str, extra_frontmatter: dict | None = None,
+                append_body: str = "") -> Path:
     d = date_cls.fromisoformat(date)
     path = daily_path(settings.vault_dir, d, one_line)
-    fm = note_frontmatter({
+    fields: dict[str, Any] = {
         "date": date,
         "type": "daily",
         "one_line": one_line,
         "clips": clips,
         "sources_hash": digest,
         "tags": ["journal", "daily"],
-    })
-    text = fm + f"# {date} - {one_line}\n\n{body.strip()}\n"
+    }
+    if extra_frontmatter:
+        fields.update(extra_frontmatter)
+    full_body = body.strip()
+    if append_body.strip():
+        full_body += "\n\n" + append_body.strip()
+    default_text = note_frontmatter(fields) + f"# {date} - {one_line}\n\n{full_body}\n"
+    text = extensions.render({
+        "kind": "daily", "key": date, "fields": fields, "body": full_body,
+        "default_text": default_text, "settings": settings, "state": state,
+    }, settings, store.data_dir()) or default_text
     old: list[Path] = []
     if path.parent.exists():
         old = [p for p in path.parent.glob(date + " *.md") if p != path]
@@ -208,22 +218,38 @@ def write_daily(settings, state: dict, date: str, one_line: str, body: str,
 
 
 def write_rollup(settings, state: dict, kind: str, key: str, path: Path,
-                 one_line: str, body: str, digest: str, extra: dict) -> Path:
+                 one_line: str, body: str, digest: str, extra: dict,
+                 extra_frontmatter: dict | None = None, append_body: str = "") -> Path:
     extra_fields = dict(extra)
-    fm = note_frontmatter({
+    fields = {
         **{k: extra_fields[k] for k in ("date", "week", "month", "year") if k in extra_fields},
         "type": kind,
         "one_line": one_line,
         "sources_hash": digest,
         "tags": ["journal", kind],
-    })
-    atomic_write(path, fm + f"# {key} - {one_line}\n\n{body.strip()}\n")
+    }
+    if extra_frontmatter:
+        fields.update(extra_frontmatter)
+    full_body = body.strip()
+    if append_body.strip():
+        full_body += "\n\n" + append_body.strip()
+    default_text = note_frontmatter(fields) + f"# {key} - {one_line}\n\n{full_body}\n"
+    text = extensions.render({
+        "kind": kind, "key": key, "fields": fields, "body": full_body,
+        "default_text": default_text, "settings": settings, "state": state,
+    }, settings, store.data_dir()) or default_text
+    atomic_write(path, text)
     state.setdefault(kind, {})[key] = {
         "one_line": one_line, "note": str(path), "sources_hash": digest,
     }
     store.save_state(state)
     log.info("%s %s -> %s", kind, key, path.name)
     return path
+
+
+def _is_pinned(info: Any) -> bool:
+    """Migrated notes are kept as written; only an explicit force/--date rewrites them."""
+    return isinstance(info, dict) and bool(info.get("pinned"))
 
 
 # -- failure bookkeeping ------------------------------------------------------
@@ -257,21 +283,36 @@ def generate_daily(ctx: Any, settings, state: dict, date: str, force: bool = Fal
     if not entries and not force:
         return "skipped"
     tz = local_tz(settings)
-    inp = build_daily_input(date, entries, tz)
-    digest = _hash(PROMPT_VERSION, "daily", date, inp)
+    base_inp = build_daily_input(date, entries, tz)
     info = state.get("daily", {}).get(date, {})
     note = info.get("note") if isinstance(info, dict) else ""
+    if not force and _is_pinned(info) and (not note or Path(note).exists()):
+        return "skipped"
+    ext = extensions.run("daily", {
+        "kind": "daily", "key": date, "date": date, "entries": entries,
+        "state": state, "settings": settings, "vault_dir": str(settings.vault_dir),
+        "data_dir": str(store.data_dir()), "default_input": base_inp,
+        "default_rules": generate.RULES["daily"],
+    }, settings, store.data_dir())
+    inp = str(ext.get("input") or base_inp)
+    rules = str(ext.get("rules") or "")
+    extra_fm = ext.get("frontmatter")
+    extra_fm = dict(extra_fm) if isinstance(extra_fm, dict) else {}
+    append_body = str(ext.get("append_body") or "")
+    digest = _hash(PROMPT_VERSION, "daily", date, inp, rules,
+                   json.dumps(extra_fm, sort_keys=True, default=str), str(ext.get("digest") or ""))
     if not force and info.get("sources_hash") == digest and note and Path(note).exists():
         return "skipped"
     if not force and _marked_recently(state, "daily", date):
         return "skipped"
     got = generate.generate(ctx, "daily", inp, model=settings.journal_model,
-                            voice_tone=settings.voice_tone)
+                            voice_tone=settings.voice_tone, rules=rules)
     if not got.ok:
         _mark_failed(state, "daily", date, got.error)
         return f"error: {got.error}"
     _clear_failed(state, "daily", date)
-    write_daily(settings, state, date, got.one_line, got.body, len(entries), digest)
+    write_daily(settings, state, date, got.one_line, got.body, len(entries), digest,
+                extra_frontmatter=extra_fm, append_body=append_body)
     return "written"
 
 
@@ -304,22 +345,37 @@ def generate_week(ctx: Any, settings, state: dict, isoyear: int, week: int,
     if not files:
         return "skipped"
     key = f"{isoyear}-W{week:02d}"
-    digest = _hash(PROMPT_VERSION, "weekly", key, *[p.read_text(encoding="utf-8") for p in files])
     info = state.get("weekly", {}).get(key, {})
+    if not force and _is_pinned(info) and (not info.get("note") or Path(info["note"]).exists()):
+        return "skipped"
+    base_inp = build_rollup_input(f"week {key} ({dates[0].strftime(DATES)} to {dates[-1].strftime(DATES)})", files)
+    ext = extensions.run("rollup", {
+        "kind": "weekly", "key": key, "files": [str(p) for p in files],
+        "dates": [d.strftime(DATES) for d in dates], "state": state, "settings": settings,
+        "vault_dir": str(settings.vault_dir), "data_dir": str(store.data_dir()),
+        "default_input": base_inp, "default_rules": generate.RULES["weekly"],
+    }, settings, store.data_dir())
+    inp = str(ext.get("input") or base_inp)
+    rules = str(ext.get("rules") or "")
+    extra_fm = ext.get("frontmatter")
+    extra_fm = dict(extra_fm) if isinstance(extra_fm, dict) else {}
+    append_body = str(ext.get("append_body") or "")
+    digest = _hash(PROMPT_VERSION, "weekly", key, inp, rules,
+                   json.dumps(extra_fm, sort_keys=True, default=str), str(ext.get("digest") or ""))
     if not force and info.get("sources_hash") == digest and info.get("note") and Path(info["note"]).exists():
         return "skipped"
     if not force and _marked_recently(state, "weekly", key):
         return "skipped"
-    inp = build_rollup_input(f"week {key} ({dates[0].strftime(DATES)} to {dates[-1].strftime(DATES)})", files)
     got = generate.generate(ctx, "weekly", inp, model=settings.journal_model,
-                            voice_tone=settings.voice_tone)
+                            voice_tone=settings.voice_tone, rules=rules)
     if not got.ok:
         _mark_failed(state, "weekly", key, got.error)
         return f"error: {got.error}"
     _clear_failed(state, "weekly", key)
     write_rollup(settings, state, "weekly", key, weekly_path(settings.vault_dir, isoyear, week),
                  got.one_line, got.body, digest,
-                 {"week": key, "date": dates[-1].strftime(DATES), "heading": key})
+                 {"week": key, "date": dates[-1].strftime(DATES), "heading": key},
+                 extra_frontmatter=extra_fm, append_body=append_body)
     return "written"
 
 
@@ -329,21 +385,36 @@ def generate_month(ctx: Any, settings, state: dict, month: str, force: bool = Fa
     files = _daily_files_for(state, dates)
     if not files:
         return "skipped"
-    digest = _hash(PROMPT_VERSION, "monthly", month, *[p.read_text(encoding="utf-8") for p in files])
     info = state.get("monthly", {}).get(month, {})
+    if not force and _is_pinned(info) and (not info.get("note") or Path(info["note"]).exists()):
+        return "skipped"
+    base_inp = build_rollup_input(f"month {month}", files)
+    ext = extensions.run("rollup", {
+        "kind": "monthly", "key": month, "files": [str(p) for p in files],
+        "state": state, "settings": settings, "vault_dir": str(settings.vault_dir),
+        "data_dir": str(store.data_dir()), "default_input": base_inp,
+        "default_rules": generate.RULES["monthly"],
+    }, settings, store.data_dir())
+    inp = str(ext.get("input") or base_inp)
+    rules = str(ext.get("rules") or "")
+    extra_fm = ext.get("frontmatter")
+    extra_fm = dict(extra_fm) if isinstance(extra_fm, dict) else {}
+    append_body = str(ext.get("append_body") or "")
+    digest = _hash(PROMPT_VERSION, "monthly", month, inp, rules,
+                   json.dumps(extra_fm, sort_keys=True, default=str), str(ext.get("digest") or ""))
     if not force and info.get("sources_hash") == digest and info.get("note") and Path(info["note"]).exists():
         return "skipped"
     if not force and _marked_recently(state, "monthly", month):
         return "skipped"
-    inp = build_rollup_input(f"month {month}", files)
     got = generate.generate(ctx, "monthly", inp, model=settings.journal_model,
-                            voice_tone=settings.voice_tone)
+                            voice_tone=settings.voice_tone, rules=rules)
     if not got.ok:
         _mark_failed(state, "monthly", month, got.error)
         return f"error: {got.error}"
     _clear_failed(state, "monthly", month)
     write_rollup(settings, state, "monthly", month, monthly_path(settings.vault_dir, month),
-                 got.one_line, got.body, digest, {"month": month, "heading": month})
+                 got.one_line, got.body, digest, {"month": month, "heading": month},
+                 extra_frontmatter=extra_fm, append_body=append_body)
     return "written"
 
 
@@ -357,21 +428,36 @@ def generate_year(ctx: Any, settings, state: dict, year: str, force: bool = Fals
             files.append(Path(note))
     if not files:
         return "skipped"
-    digest = _hash(PROMPT_VERSION, "yearly", year, *[p.read_text(encoding="utf-8") for p in files])
     info = state.get("yearly", {}).get(year, {})
+    if not force and _is_pinned(info) and (not info.get("note") or Path(info["note"]).exists()):
+        return "skipped"
+    base_inp = build_rollup_input(f"year {year}", files)
+    ext = extensions.run("rollup", {
+        "kind": "yearly", "key": year, "files": [str(p) for p in files],
+        "state": state, "settings": settings, "vault_dir": str(settings.vault_dir),
+        "data_dir": str(store.data_dir()), "default_input": base_inp,
+        "default_rules": generate.RULES["yearly"],
+    }, settings, store.data_dir())
+    inp = str(ext.get("input") or base_inp)
+    rules = str(ext.get("rules") or "")
+    extra_fm = ext.get("frontmatter")
+    extra_fm = dict(extra_fm) if isinstance(extra_fm, dict) else {}
+    append_body = str(ext.get("append_body") or "")
+    digest = _hash(PROMPT_VERSION, "yearly", year, inp, rules,
+                   json.dumps(extra_fm, sort_keys=True, default=str), str(ext.get("digest") or ""))
     if not force and info.get("sources_hash") == digest and info.get("note") and Path(info["note"]).exists():
         return "skipped"
     if not force and _marked_recently(state, "yearly", year):
         return "skipped"
-    inp = build_rollup_input(f"year {year}", files)
     got = generate.generate(ctx, "yearly", inp, model=settings.journal_model,
-                            voice_tone=settings.voice_tone)
+                            voice_tone=settings.voice_tone, rules=rules)
     if not got.ok:
         _mark_failed(state, "yearly", year, got.error)
         return f"error: {got.error}"
     _clear_failed(state, "yearly", year)
     write_rollup(settings, state, "yearly", year, yearly_path(settings.vault_dir, year),
-                 got.one_line, got.body, digest, {"year": year, "heading": year})
+                 got.one_line, got.body, digest, {"year": year, "heading": year},
+                 extra_frontmatter=extra_fm, append_body=append_body)
     return "written"
 
 

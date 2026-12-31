@@ -182,8 +182,9 @@ def validate(kind: str, body: str) -> list[str]:
     return problems
 
 
-def _messages(kind: str, input_text: str, voice_tone: str, correction: str = "") -> list[dict[str, str]]:
-    system = f"{BASE_PROMPT}\n\n{RULES[kind]}"
+def _messages(kind: str, input_text: str, voice_tone: str, correction: str = "",
+              rules: str = "") -> list[dict[str, str]]:
+    system = f"{BASE_PROMPT}\n\n{rules or RULES[kind]}"
     if voice_tone.strip():
         system += ("\n\nVoice notes for the first-person journal voice (style sample, "
                    "not facts):\n" + voice_tone.strip()[:4000])
@@ -214,7 +215,8 @@ def _call(ctx: Any, messages: list[dict[str, str]], model: str, max_tokens: int)
     return (getattr(result, "text", "") or "").strip(), "active"
 
 
-def generate(ctx: Any, kind: str, input_text: str, model: str = "", voice_tone: str = "") -> Generated:
+def generate(ctx: Any, kind: str, input_text: str, model: str = "", voice_tone: str = "",
+             rules: str = "") -> Generated:
     """Ask the model for one journal note; validate, retry once, surface errors."""
     if kind not in RULES:
         return Generated(False, kind, error=f"unknown journal kind: {kind}")
@@ -222,7 +224,7 @@ def generate(ctx: Any, kind: str, input_text: str, model: str = "", voice_tone: 
     correction = ""
     last_error = ""
     for attempt in (1, 2):
-        messages = _messages(kind, input_text, voice_tone, correction)
+        messages = _messages(kind, input_text, voice_tone, correction, rules)
         try:
             text, used = _call(ctx, messages, model, max_tokens)
         except Exception as exc:  # noqa: BLE001 - provider failure, not a crash

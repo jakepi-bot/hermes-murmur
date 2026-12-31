@@ -46,6 +46,7 @@ class Settings:
     keep_audio_days: int = 3              # audio retention; transcripts are kept
     auto_start: bool = True
     voice_tone: str = ""                  # optional style sample for the journal voice
+    extensions: list[str] = field(default_factory=list)  # module names or .py paths
     hermes_defaults: dict[str, Any] = field(default_factory=dict)
 
     def as_dict(self) -> dict[str, Any]:
@@ -110,6 +111,14 @@ def load(ctx: Any) -> Settings:
         except Exception:  # noqa: BLE001 - a missing key must not fail the plugin
             return fallback
 
+    raw_ext = get("extensions", [])
+    if isinstance(raw_ext, str):
+        extensions = [x.strip() for x in raw_ext.replace("\n", ",").split(",") if x.strip()]
+    elif isinstance(raw_ext, (list, tuple)):
+        extensions = [str(x).strip() for x in raw_ext if str(x).strip()]
+    else:
+        extensions = []
+
     vault = get("vault_dir", "") or os.environ.get("MURMUR_VAULT_DIR", "")
     vault_dir = Path(os.path.expanduser(str(vault))) if vault else default_vault_dir()
 
@@ -128,6 +137,7 @@ def load(ctx: Any) -> Settings:
         keep_audio_days=int(get("keep_audio_days", 3) or 3),
         auto_start=bool(get("auto_start", True)),
         voice_tone=str(get("voice_tone", "") or ""),
+        extensions=extensions,
         hermes_defaults=defaults,
     )
 
