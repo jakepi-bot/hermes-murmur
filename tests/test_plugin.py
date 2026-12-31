@@ -364,6 +364,35 @@ class MurmurCase(unittest.TestCase):
         finally:
             app.stop()
 
+    def test_transcript_extension_can_skip_clip(self):
+        ext_dir = Path(os.environ["MURMUR_DATA_DIR"]) / "extensions"
+        ext_dir.mkdir(parents=True, exist_ok=True)
+        (ext_dir / "gate.py").write_text(
+            "def murmur_transcript(payload):\n"
+            "    return {'skip': True, 'reason': 'no speech', 'peak': -54.2}\n"
+        )
+        ctx, s = self.settings()
+        token = store.token()
+        app = srv.MurmurServer(ctx=ctx, settings=s, token=token)
+        self.assertTrue(app.start())
+        try:
+            with post_wav(s.port, token, sine_wav()) as r:
+                body = json.loads(r.read())
+                self.assertEqual(r.status, 202)
+            import time
+            memo = store.inbox_dir() / body["id"]
+            for _ in range(50):
+                pj = memo / "processed.json"
+                if pj.exists() and "skipped" in pj.read_text():
+                    break
+                time.sleep(0.05)
+            self.assertEqual(store.transcripts_for("2026-12-30"), [])
+            meta = json.loads((memo / "processed.json").read_text())
+            self.assertEqual(meta["skipped"], "no speech")
+            self.assertEqual(meta["peak"], -54.2)
+        finally:
+            app.stop()
+
     def test_invalid_daily_is_retried_then_reported(self):
         bad = json.dumps({"one_line": "Nope", "body": INVALID_DAILY_BODY})
         llm = FakeLlm([bad, bad])

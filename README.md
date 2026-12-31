@@ -83,7 +83,9 @@ automatically, sorted by filename), or list module names/file paths under
 - `murmur_rollup(payload) -> dict` - called before a weekly/monthly/yearly note.
 - `murmur_transcript(payload) -> dict` - called after speech-to-text, before the
   transcript entry is stored; returned fields are merged into the entry (for
-  speaker diarization, voiceprint labels, `attributed_transcript`, etc.).
+  speaker diarization, voiceprint labels, `attributed_transcript`, etc.). Return
+  `{"skip": True, "reason": "..."}` to drop a clip (e.g. no speech) before it
+  enters the transcript store; other returned keys are saved in `processed.json`.
 - `murmur_render(payload) -> str` - return the whole note text to override the
   built-in frontmatter/heading rendering.
 

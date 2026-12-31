@@ -22,7 +22,9 @@ An extension module may define any of these plain functions:
     Called right after speech-to-text, before the transcript entry is saved.
     Returned keys are merged into the stored transcript entry (e.g. speaker,
     attributed_transcript); reserved keys (id, date, captured_at, captured_local)
-    are ignored. ``audio_path`` is the original WAV, ``transcript`` is in
+    are ignored. Return ``{"skip": True, "reason": "..."}`` (plus any processed
+    metadata to record) to drop a clip before it enters the transcript store.
+    ``audio_path`` is the original WAV, ``transcript`` is in
     ``payload["entry"]``.
 
 ``murmur_render(payload) -> str | None``

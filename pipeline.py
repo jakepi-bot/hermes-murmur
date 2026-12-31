@@ -104,6 +104,15 @@ def process(ctx: Any, settings, memo_dir: Path) -> Outcome:
         "settings": settings, "vault_dir": str(settings.vault_dir),
         "data_dir": str(store.data_dir()),
     }, settings, store.data_dir())
+    if ext.get("skip"):
+        reason = str(ext.get("reason") or "skipped by extension")
+        extra = {k: v for k, v in ext.items()
+                 if k not in ("kind", "skip", "reason", "id", "date",
+                              "captured_at", "captured_local", "transcript")}
+        store.mark(memo_dir, "processed.json", {"skipped": reason, **extra})
+        log.info("transcript %s skipped by extension: %s", memo_dir.name, reason)
+        out.ok = True
+        return out
     for key, value in ext.items():
         if key not in ("kind", "id", "date", "captured_at", "captured_local"):
             entry[key] = value

@@ -43,6 +43,8 @@ def setup_parser(subparser: argparse.ArgumentParser) -> None:
     p_j.add_argument("--date", default="", help="Regenerate one local date (YYYY-MM-DD)")
     p_j.add_argument("--rebuild", action="store_true",
                      help="Regenerate all dailies from transcripts, then every rollup")
+    p_j.add_argument("--daily-only", action="store_true",
+                     help="With --date, rebuild only that day (no rollups)")
 
     p_test = subs.add_parser("test", help="Run one wav file through transcription")
     p_test.add_argument("file", help="Path to a .wav recording")
@@ -189,7 +191,8 @@ def cmd_journal(a: argparse.Namespace) -> int:
     if a.rebuild:
         out = journal.rebuild(_state()["ctx"], _settings())
     elif a.date:
-        out = journal.regenerate_date(_state()["ctx"], _settings(), a.date)
+        out = journal.regenerate_date(_state()["ctx"], _settings(), a.date,
+                                      daily_only=bool(getattr(a, "daily_only", False)))
     else:
         out = journal.run_due(_state()["ctx"], _settings())
     print(json.dumps(out, indent=2))

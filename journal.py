@@ -566,13 +566,15 @@ def _is_date(s: str) -> bool:
         return False
 
 
-def regenerate_date(ctx: Any, settings, date: str) -> dict[str, Any]:
-    """Regenerate one day and the rollups that cover it."""
+def regenerate_date(ctx: Any, settings, date: str, daily_only: bool = False) -> dict[str, Any]:
+    """Regenerate one day and (unless daily_only) the rollups that cover it."""
     state = store.load_state()
     out: dict[str, Any] = {"daily": [date], "weekly": [], "monthly": [], "yearly": [], "errors": []}
     outcome = generate_daily(ctx, settings, state, date, force=True)
     if outcome.startswith("error"):
         out["errors"].append(f"daily {date}: {outcome[7:]}")
+        return out
+    if daily_only:
         return out
     d = date_cls.fromisoformat(date)
     isoyear, week = iso_week(d)
