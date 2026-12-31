@@ -1,0 +1,25 @@
+name: hermes-murmur
+label: Hermes Murmur
+kind: standalone
+version: 0.1.0
+manifest_version: 2
+api_version: 1
+requires_hermes: ">=0.21.6"
+description: >
+  A voice journal for Hermes. Listens for WAV uploads from wearables and
+  voice-note devices on a small local endpoint, transcribes each clip with the
+  speech-to-text this Hermes install is configured to use, and writes an
+  Obsidian voice journal: a daily entry in narrative form with detailed
+  sections, plus weekly, monthly and yearly rollups.
+author: jakepi-bot
+license: MIT
+homepage: https://github.com/jakepi-bot/hermes-murmur
+tags: [voice, journal, obsidian, transcription, hardware]
+provides_tools:
+  - murmur_status
+  - murmur_token
+  - murmur_configure
+  - murmur_journal
+provides_hooks:
+  - on_session_start
+python_dependencies: []
