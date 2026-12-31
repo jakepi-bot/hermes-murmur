@@ -36,7 +36,7 @@ from . import journal, pipeline, store
 
 log = logging.getLogger("hermes-murmur")
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 MAX_BYTES = 16 * 1024 * 1024      # a 5-minute 16 kHz WAV is ~9.6 MB
 
 
@@ -241,9 +241,23 @@ class MurmurServer:
                 log.exception("journal tick failed")
 
     # -- reporting ---------------------------------------------------------------
+    def _health_listening(self) -> bool:
+        """True when an endpoint on this port answers /health (the systemd service)."""
+        import urllib.request
+
+        try:
+            with urllib.request.urlopen(
+                f"http://127.0.0.1:{self.settings.port}/health", timeout=0.5
+            ) as resp:
+                data = json.loads(resp.read().decode("utf-8", "ignore"))
+            return data.get("status") == "ok"
+        except Exception:  # noqa: BLE001 - nothing listening, or not this service
+            return False
+
     def status(self) -> dict[str, Any]:
+        listening = self._httpd is not None or self._health_listening()
         return {
-            "listening": self._httpd is not None,
+            "listening": listening,
             "address": f"{self.settings.host}:{self.settings.port}",
             "started_at": self.started_at,
             "pending": len(store.pending()),
