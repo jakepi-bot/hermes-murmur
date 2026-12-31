@@ -36,7 +36,18 @@ from . import journal, pipeline, store
 
 log = logging.getLogger("hermes-murmur")
 
-VERSION = "0.2.0"
+def _plugin_version() -> str:
+    """Read the version from plugin.yaml so the manifest is the single source."""
+    try:
+        for line in Path(__file__).with_name("plugin.yaml").read_text(encoding="utf-8").splitlines():
+            if line.strip().startswith("version:"):
+                return line.split(":", 1)[1].strip().strip("'\"")
+    except OSError:
+        pass
+    return "0.0.0"
+
+
+VERSION = _plugin_version()
 MAX_BYTES = 16 * 1024 * 1024      # a 5-minute 16 kHz WAV is ~9.6 MB
 
 
