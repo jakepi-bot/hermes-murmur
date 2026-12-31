@@ -34,7 +34,7 @@ run at a real vault or data directory.
 
 ## Project structure
 
-- `plugin.yaml` — plugin manifest (name, version `0.1.0`, tools, hooks)
+- `plugin.yaml` — plugin manifest (name, version `0.3.0`, tools, hooks)
 - `__init__.py` — plugin registration, tools `murmur_*`, session hook
 - `cli.py` — `hermes murmur` subcommands
 - `config.py` — settings; defaults derived from the Hermes install
@@ -43,13 +43,13 @@ run at a real vault or data directory.
 - `pipeline.py` — inbox → transcribe → generate → journal
 - `transcribe.py` — WAV → text via Hermes STT
 - `generate.py` — daily narrative via LLM (JSON `{one_line, body}` + retry)
-- `extensions.py` — optional local hooks (`murmur_daily`, `murmur_rollup`, `murmur_render`) from `<data dir>/extensions/*.py` or the `extensions` setting
+- `extensions.py` — optional local hooks (`murmur_transcript`, `murmur_daily`, `murmur_rollup`, `murmur_render`) from `<data dir>/extensions/*.py` or the `extensions` setting
 - `journal.py` — daily/weekly/monthly/yearly paths, schedules and catch-up
-- `tests/test_plugin.py` — the whole test suite (12 tests, incl. extensions)
+- `tests/test_plugin.py` — the whole test suite (13 tests, incl. extensions)
 
 ## Testing
 
-- `python3 -m unittest discover -s tests` — 12 tests, offline, no network or
+- `python3 -m unittest discover -s tests` — 13 tests, offline, no network or
   real Hermes needed. They cover the endpoint contract, token/state handling,
   inbox processing, generation validation and journal scheduling.
 - When touching the HTTP contract, verify status codes explicitly: `202`

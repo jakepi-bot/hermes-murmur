@@ -333,6 +333,37 @@ class MurmurCase(unittest.TestCase):
         self.assertIn("CUSTOM RULE", sys_prompt)
         self.assertIn("CUSTOM INPUT", user_msg)
 
+    def test_transcript_extension_enriches_stored_entry(self):
+        ext_dir = Path(os.environ["MURMUR_DATA_DIR"]) / "extensions"
+        ext_dir.mkdir(parents=True, exist_ok=True)
+        (ext_dir / "speaker.py").write_text(
+            "from pathlib import Path\n"
+            "def murmur_transcript(payload):\n"
+            "    e = payload['entry']\n"
+            "    return {'speaker': 'Sam', 'speaker_confidence': 0.91,\n"
+            "            'attributed_transcript': '[Sam] ' + e['transcript'],\n"
+            "            'audio_name': Path(payload['audio_path']).name}\n"
+        )
+        ctx, s = self.settings()
+        token = store.token()
+        app = srv.MurmurServer(ctx=ctx, settings=s, token=token)
+        self.assertTrue(app.start())
+        try:
+            with post_wav(s.port, token, sine_wav()) as r:
+                self.assertEqual(r.status, 202)
+            import time
+            for _ in range(50):
+                if store.transcripts_for("2026-12-30"):
+                    break
+                time.sleep(0.05)
+            row = store.transcripts_for("2026-12-30")[0]
+            self.assertEqual(row["speaker"], "Sam")
+            self.assertEqual(row["speaker_confidence"], 0.91)
+            self.assertEqual(row["attributed_transcript"], "[Sam] we talked about the fence")
+            self.assertEqual(row["audio_name"], "recording.wav")
+        finally:
+            app.stop()
+
     def test_invalid_daily_is_retried_then_reported(self):
         bad = json.dumps({"one_line": "Nope", "body": INVALID_DAILY_BODY})
         llm = FakeLlm([bad, bad])

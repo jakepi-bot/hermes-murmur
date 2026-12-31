@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from . import journal, store, transcribe
+from . import extensions, journal, store, transcribe
 
 log = logging.getLogger("hermes-murmur")
 
@@ -98,6 +98,15 @@ def process(ctx: Any, settings, memo_dir: Path) -> Outcome:
         "stt_model": t.model,
     }
     (memo_dir / "transcript.txt").write_text(t.text, encoding="utf-8")
+    ext = extensions.run("transcript", {
+        "kind": "transcript", "entry": dict(entry), "meta": meta,
+        "memo_dir": str(memo_dir), "audio_path": str(wav),
+        "settings": settings, "vault_dir": str(settings.vault_dir),
+        "data_dir": str(store.data_dir()),
+    }, settings, store.data_dir())
+    for key, value in ext.items():
+        if key not in ("kind", "id", "date", "captured_at", "captured_local"):
+            entry[key] = value
     store.append_transcript(entry)
     store.mark(memo_dir, "processed.json", {
         "date": date,

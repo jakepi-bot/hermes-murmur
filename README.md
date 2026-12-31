@@ -81,6 +81,9 @@ automatically, sorted by filename), or list module names/file paths under
 
 - `murmur_daily(payload) -> dict` - called before a daily note is generated.
 - `murmur_rollup(payload) -> dict` - called before a weekly/monthly/yearly note.
+- `murmur_transcript(payload) -> dict` - called after speech-to-text, before the
+  transcript entry is stored; returned fields are merged into the entry (for
+  speaker diarization, voiceprint labels, `attributed_transcript`, etc.).
 - `murmur_render(payload) -> str` - return the whole note text to override the
   built-in frontmatter/heading rendering.
 

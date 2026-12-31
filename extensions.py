@@ -18,6 +18,13 @@ An extension module may define any of these plain functions:
 ``murmur_rollup(payload) -> dict | None``
     Same keys, called for weekly/monthly/yearly notes.
 
+``murmur_transcript(payload) -> dict | None``
+    Called right after speech-to-text, before the transcript entry is saved.
+    Returned keys are merged into the stored transcript entry (e.g. speaker,
+    attributed_transcript); reserved keys (id, date, captured_at, captured_local)
+    are ignored. ``audio_path`` is the original WAV, ``transcript`` is in
+    ``payload["entry"]``.
+
 ``murmur_render(payload) -> str | None``
     Called with the final ``fields`` and ``body`` just before the file is
     written.  Returning a string replaces the whole file text (for custom
@@ -39,7 +46,7 @@ from typing import Any
 
 log = logging.getLogger("hermes-murmur.extensions")
 
-_HOOKS = {"daily": "murmur_daily", "rollup": "murmur_rollup"}
+_HOOKS = {"daily": "murmur_daily", "rollup": "murmur_rollup", "transcript": "murmur_transcript"}
 
 
 def _extension_specs(settings: Any, data_dir: Path) -> list[tuple[str, Any]]:
